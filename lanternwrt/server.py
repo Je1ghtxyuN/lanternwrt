@@ -30,10 +30,10 @@ class State:
     def status(self):
         with self.read_lock:
             now = time.monotonic()
-            if now - self.cached_at >= 3 or self.cached is None:
+            if now - self.cached_at >= 1.5 or self.cached is None:
                 data = json.loads(DEMO.read_text()) if self.demo else read_router()
                 self.cached = {**data, "demo": self.demo, "writes": self.writes, "sampledAt": time.time()}
-                self.cached_at = now
+                self.cached_at = time.monotonic()
             return self.cached
 
     def wifi(self, action, data):

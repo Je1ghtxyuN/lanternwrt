@@ -150,6 +150,9 @@ def run_ssh(command, *, stdin=None):
 
 
 def rpc(obj, method, payload):
+    if os.environ.get("LANTERN_RESTRICTED_RPC") == "1":
+        request = json.dumps({"object": obj, "method": method, "payload": payload}, ensure_ascii=False)
+        return json.loads(run_ssh("lanternwrt-rpc", stdin=request) or "{}")
     command = shlex.join(["ubus", "call", obj, method, json.dumps(payload, ensure_ascii=False)])
     return json.loads(run_ssh("sh -s", stdin=command + "\n") or "{}")
 

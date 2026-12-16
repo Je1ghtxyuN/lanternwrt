@@ -33,6 +33,7 @@
 .config-split{grid-template-columns:minmax(0,1.65fr) minmax(270px,1fr)}.config-split .interface-grid{grid-template-columns:1fr}
 .transaction{display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap}.transaction button+button{margin-left:6px}
 .danger{color:#a12840}
+#sample-time{color:var(--muted);font-variant-numeric:tabular-nums}
 @media(max-width:1050px){.config-split{grid-template-columns:1fr}}
 .signal-readout{display:inline-flex;align-items:center;gap:6px;font-variant-numeric:tabular-nums}
 .signal-bars{display:inline-flex;align-items:end;gap:2px;height:15px;flex-shrink:0}

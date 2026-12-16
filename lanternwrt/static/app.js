@@ -25,6 +25,7 @@ const copy = {
   timeout: ["Could not reach the dashboard", "无法连接面板"], navigation: ["Main navigation", "主导航"],
   skip: ["Skip to content", "跳到主要内容"],
   mtu: ["MTU", "MTU"], speed: ["Link speed", "链路速率"],
+  lastSample: ["Last sample", "最近采样"],
   ethernet: ["Ethernet", "以太网"], bridge: ["Bridge", "网桥"], wireless: ["Wireless", "无线"],
   linkUp: ["Link up", "链路已连接"], linkDown: ["No carrier", "无载波"], pendingLink: ["Pending", "连接中"],
   disabled: ["Disabled", "已禁用"], disconnected: ["Not connected", "未连接"],
@@ -270,7 +271,7 @@ function renderWifi(data) {
       show(row.host) + (row.addresses?.length ? '<span class="small-data">' + mono(row.addresses) + "</span>" : ""),
       dbm(row.signal, row.noise), rate(row.rx), rate(row.tx)];
   }) ?? null;
-  const listing = '<div class="panel-stack"><h2>' + t("radios") + '</h2><div class="radio-grid">' + radioCards +
+  const listing = '<div class="panel-stack" id="live-telemetry"><h2>' + t("radios") + '</h2><div class="radio-grid">' + radioCards +
     "</div>" + card(t("stations"), table(["wifi", "MAC", "host", "signal", "receive", "transmit"], peers)) + "</div>";
   const selected = data.wifi?.find((row) => row.id === state.edit);
   if (!selected) return listing;
@@ -360,7 +361,7 @@ function network(data, tab) {
       card(t("firewall"), table(["name", "type", "values"], configRows(data.configs.firewall))) + "</div>",
     routes: () => '<div class="panel-stack">' + configurationTable(data, "network", "route", ["route", "route6"], "staticRoutes") +
       ["4","6"].map((family) => card("IPv" + family, table(["routes"], data.routes[family].map((row) => [mono(row)])))).join("") + "</div>"};
-  const panel = panels[tab]();
+  const panel = tab === "wifi" ? panels.wifi() : '<div id="live-telemetry">' + panels[tab]() + "</div>";
   return nav + (state.editor && data.writes ? '<div class="split config-split">' + panel + renderConfigEditor(data) + "</div>" : panel);
 }
 function leaseRows(data) {
@@ -399,7 +400,8 @@ function render() {
   const transaction = state.until ? '<div class="banner transaction"><strong>' + t("pending") +
     ' · <span id="timer"></span></strong><div><button class="btn" data-action="rollback">' + t("rollback") +
     '</button><button class="btn primary" data-action="confirm">' + t("confirm") + "</button></div></div>" : "";
-  $("#content").innerHTML = '<div class="heading"><h1>' + t(page) + "</h1></div>" + issue + transaction + body;
+  $("#content").innerHTML = '<div class="heading"><h1>' + t(page) + '</h1><time id="sample-time"></time></div>' + issue + transaction + body;
+  renderSampleTime();
   tick();
 }
 function updateSamples(data) {
@@ -422,7 +424,32 @@ function updateSamples(data) {
   if (data.demo) state.cpu = 18;
   state.previous = data;
 }
+function renderSampleTime() {
+  const time = $("#sample-time");
+  if (!time || !Number.isFinite(state.data?.sampledAt)) return;
+  const sample = new Date(state.data.sampledAt * 1000);
+  time.dateTime = sample.toISOString();
+  time.textContent = t("lastSample") + " " + sample.toLocaleTimeString(state.lang ? "zh-CN" : "en", {hour12: false});
+}
+function refreshTelemetry(data, tab) {
+  const current = $("#live-telemetry");
+  if (!current) return;
+  const focus = current.contains(document.activeElement) ? document.activeElement : null;
+  const focusedIndex = focus ? [...current.querySelectorAll("button, summary")].indexOf(focus) : -1;
+  const template = document.createElement("template");
+  template.innerHTML = network(data, tab);
+  const next = template.content.querySelector("#live-telemetry");
+  if (!next) return;
+  current.replaceWith(next);
+  if (focusedIndex >= 0) {
+    const candidate = [...next.querySelectorAll("button, summary")][focusedIndex];
+    if (candidate?.outerHTML === focus.outerHTML) candidate.focus({preventScroll: true});
+  }
+}
+let refreshing = false;
 async function refresh() {
+  if (refreshing) return;
+  refreshing = true;
   const first = !state.data;
   try {
     const response = await fetch("/api/status", {signal: AbortSignal.timeout(16000)});
@@ -434,12 +461,17 @@ async function refresh() {
     state.data = data;
     const changing = $("#wifi-form") || $("#config-form") || state.until;
     const interacting = document.activeElement?.matches("input, select, button, a");
-    if (first || (!changing && !interacting && (recovered || ["overview", "network", "devices"].includes(route()[0])))) render();
+    const [page, tab] = route();
+    if (first || (!changing && (recovered || (!interacting && ["overview", "devices"].includes(page))))) render();
+    else if (page === "network") refreshTelemetry(data, tab);
+    renderSampleTime();
   } catch {
     if (!state.failed) {
       state.failed = true;
       if (!$("#wifi-form") && !$("#config-form")) render();
     }
+  } finally {
+    refreshing = false;
   }
 }
 let noticeTimer;
@@ -549,6 +581,6 @@ window.addEventListener("hashchange", () => { state.editor = null; state.edit = 
 render();
 refresh();
 reviewPending();
-setInterval(refresh, 5000);
+setInterval(refresh, 2000);
 setInterval(reviewPending, 5000);
 setInterval(tick, 1000);
