@@ -9,13 +9,13 @@ const policies = {
         route6: 'interface target gateway metric',
     },
     wireless: { 'wifi-iface': 'ssid key disabled' },
-    dhcp: { dhcp: 'start limit leasetime ignore', dnsmasq: 'server' },
+    dhcp: { host: 'name mac ip', dhcp: 'start limit leasetime ignore', dnsmasq: 'server' },
     firewall: { redirect: 'name src dest proto src_dport dest_ip dest_port enabled target family' },
 };
 const readable = {
     network: 'proto device ipaddr ip6addr netmask gateway ip6gw dns interface target metric',
     wireless: 'mode encryption disabled ssid device',
-    dhcp: 'start limit leasetime ignore server',
+    dhcp: 'start limit leasetime ignore server name mac ip',
     firewall: 'name src dest proto src_dport dest_ip dest_port enabled target family',
 };
 const directory = '/tmp/lanternwrt-rpc';
@@ -131,7 +131,7 @@ if (request.object == 'session' && method == 'create') {
             const current = config.get_all(package, section);
             const kind = adding ? data.type : current?.['.type'];
             const allowed = policies[package][kind];
-            const creatable = kind == 'route' || kind == 'route6' || kind == 'redirect';
+            const creatable = kind == 'host' || kind == 'route' || kind == 'route6' || kind == 'redirect';
             if (!allowed || (adding && (!creatable || current || !match(section, /^lantern_[a-f0-9]{12}$/))) ||
                 (package == 'wireless' && current?.mode != 'ap') ||
                 (kind == 'redirect' && !adding && current?.target != 'DNAT'))
@@ -146,6 +146,10 @@ if (request.object == 'session' && method == 'create') {
                     const raw = data.values[key];
                     for (let value in type(raw) == 'array' ? raw : [raw]) {
                         if (type(value) != 'string' || length(value) > 2048 || match(value, /[[:cntrl:]]/))
+                            reject();
+                        if (kind == 'host' && ((key == 'ip' && !match(value, /^[0-9.]+$/)) ||
+                            (key == 'name' && !match(value, /^[a-zA-Z0-9-]{1,63}$/)) ||
+                            (key == 'mac' && !match(value, /^([a-fA-F0-9]{2}:){5}[a-fA-F0-9]{2}$/))))
                             reject();
                         if (kind == 'interface' && key == 'proto' && index(['static', 'dhcp', 'dhcpv6', 'pppoe'], value) < 0)
                             reject();

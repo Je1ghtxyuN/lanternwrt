@@ -1,0 +1,17 @@
+services:
+  web:
+    build: .
+    command: ["--setup", "/data"]
+    ports:
+      - "127.0.0.1:8787:8787"
+    volumes:
+      - state:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+volumes:
+  state:

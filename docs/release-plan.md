@@ -15,4 +15,15 @@
 - [x] Verify simulated Wi-Fi association with the updated SSID and WPA2 key and again with the original settings after rollback.
 - [x] Exercise configuration forms and transaction recovery in Chrome, and document the tested firmware and platform coverage.
 
+## 2.0
+
+- [x] Separate Ethernet sockets, bridge membership, logical interfaces and default routes.
+- [x] Add reusable quality and traffic history with explicit measurement sources, missing-data handling and incident detail.
+- [x] Exercise the server wizard, restricted SSH gateway and opt-in editing on disposable infrastructure.
+- [x] Test native IPK and APK installation, authentication and transaction recovery on two stock OpenWrt releases.
+- [x] Verify bilingual navigation, mobile layouts, motion preferences and the offline preview.
+- [x] Document compatibility, monitoring, upgrade, recovery and privacy boundaries.
+
+See [Development and verification](development.md) for the actual coverage.
+
 Release tags and downloadable source archives are recorded on [GitHub Releases](https://github.com/Je1ghtxyuN/lanternwrt/releases).

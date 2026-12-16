@@ -3,3 +3,13 @@ __pycache__/
 .DS_Store
 .env
 .venv/
+
+web/node_modules/
+web/test-results/
+web/playwright-report/
+web/.vite/
+build/
+*.sqlite*
+*.tgz
+prototype/
+.ruff_cache/

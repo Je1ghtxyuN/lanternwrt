@@ -1,7 +1,9 @@
-.git
-__pycache__
-**/__pycache__
-.env
-.venv
-tests
-docs
+**
+!Dockerfile
+!LICENSE
+!THIRD_PARTY_NOTICES.txt
+!lanternwrt/
+!lanternwrt/**
+lanternwrt/**/__pycache__/
+lanternwrt/**/*.pyc
+lanternwrt/**/.DS_Store

@@ -1,18 +1,27 @@
 """Build a scoped UCI change from a validated dashboard form."""
-from dataclasses import dataclass, field
+
 import ipaddress
 import re
+from dataclasses import dataclass, field
 from uuid import uuid4
 
-
 RESOURCES = {
-    "interface": ("network", ("interface",), {"proto", "device", "ipaddr", "ip6addr", "gateway", "ip6gw", "dns", "username", "password"}),
+    "interface": (
+        "network",
+        ("interface",),
+        {"proto", "device", "ipaddr", "ip6addr", "gateway", "ip6gw", "dns", "username", "password"},
+    ),
+    "reservation": ("dhcp", ("host",), {"name", "mac", "ip"}),
     "dhcp": ("dhcp", ("dhcp",), {"start", "limit", "leasetime", "ignore"}),
     "dns": ("dhcp", ("dnsmasq",), {"server"}),
-    "forward": ("firewall", ("redirect",), {"name", "src", "dest", "proto", "src_dport", "dest_ip", "dest_port", "enabled"}),
+    "forward": (
+        "firewall",
+        ("redirect",),
+        {"name", "src", "dest", "proto", "src_dport", "dest_ip", "dest_port", "enabled"},
+    ),
     "route": ("network", ("route", "route6"), {"interface", "target", "gateway", "metric"}),
 }
-CREATABLE = {"forward", "route"}
+CREATABLE = {"forward", "route", "reservation"}
 
 
 @dataclass
@@ -77,7 +86,9 @@ def build_change(resource, section, fields, configs, *, remove=False):
         raise ValueError("unknown configuration resource")
     package, types, allowed = RESOURCES[resource]
     if fields.keys() - allowed or any(
-        not isinstance(value, str) or len(value) > 2048 or any(ord(char) < 32 and char != "\n" for char in value)
+        not isinstance(value, str)
+        or len(value) > 2048
+        or any(ord(char) < 32 and char != "\n" for char in value)
         for value in fields.values()
     ):
         raise ValueError("unsupported option")
@@ -113,13 +124,15 @@ def build_change(resource, section, fields, configs, *, remove=False):
             values[key] = validate(fields[key])
 
     if resource == "interface":
+        if current.get("device") == "lo" or section == "loopback":
+            raise ValueError("loopback is managed by the system")
         proto = fields.get("proto", current.get("proto"))
         if proto not in {"static", "dhcp", "dhcpv6", "pppoe"}:
             raise ValueError("unsupported interface protocol")
         if "proto" in fields:
             values["proto"] = proto
         if "device" in fields:
-            if not re.fullmatch(r"[A-Za-z0-9_@.:-]{1,64}", fields["device"]):
+            if fields["device"] == "lo" or not re.fullmatch(r"[A-Za-z0-9_@.:-]{1,64}", fields["device"]):
                 raise ValueError("invalid network device")
             values["device"] = fields["device"]
         for family, addr_key, gateway_key in ((4, "ipaddr", "gateway"), (6, "ip6addr", "ip6gw")):
@@ -132,11 +145,19 @@ def build_change(resource, section, fields, configs, *, remove=False):
             if gateway_key in fields:
                 if proto != "static":
                     raise ValueError("static gateway requires static protocol")
-                clearable(gateway_key, bind_address(fields[gateway_key], family) if fields[gateway_key] else "")
+                clearable(
+                    gateway_key, bind_address(fields[gateway_key], family) if fields[gateway_key] else ""
+                )
         if proto == "static" and not any(fields.get(key, current.get(key)) for key in ("ipaddr", "ip6addr")):
             raise ValueError("a static address is required")
         if "dns" in fields:
             clearable("dns", [str(ipaddress.ip_address(value)) for value in fields["dns"].split()])
+        if (
+            proto == "pppoe"
+            and current.get("proto") != proto
+            and not all(fields.get(k) for k in ("username", "password"))
+        ):
+            raise ValueError("PPPoE credentials required")
         for key in ("username", "password"):
             if key in fields:
                 if proto != "pppoe" or not fields[key] or "\n" in fields[key]:
@@ -150,6 +171,30 @@ def build_change(resource, section, fields, configs, *, remove=False):
                 raise ValueError("invalid lease time")
             values["leasetime"] = fields["leasetime"]
         take("ignore", binary)
+    elif resource == "reservation":
+        chosen = {**current, **fields}
+        mac = chosen.get("mac")
+        if isinstance(mac, list) and len(mac) == 1:
+            mac = mac[0]
+        if not isinstance(mac, str) or not re.fullmatch(r"(?:[a-fA-F0-9]{2}:){5}[a-fA-F0-9]{2}", mac):
+            raise ValueError("expected one MAC")
+        if int(mac[:2], 16) & 1 or mac == "00:00:00:00:00:00":
+            raise ValueError("expected unicast MAC")
+        ip = bind_address(chosen.get("ip", ""), 4)
+        for other, row in config.items():
+            if (
+                row.get(".type") == "host"
+                and other != name
+                and (row.get("ip") == ip or mac.lower() in str(row.get("mac", "")).lower())
+            ):
+                raise ValueError("duplicate reservation")
+        values.update(mac=[mac.lower()], ip=ip)
+        if "name" in fields:
+            if fields["name"] and not re.fullmatch(
+                r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", fields["name"]
+            ):
+                raise ValueError("invalid host name")
+            clearable("name", fields["name"])
     elif resource == "dns":
         servers = [str(ipaddress.ip_address(value)) for value in fields["server"].split()]
         if any(not re.fullmatch(r"[0-9a-fA-F:.]+", str(value)) for value in servers):
@@ -180,6 +225,8 @@ def build_change(resource, section, fields, configs, *, remove=False):
         interface = identifier(chosen.get("interface"))
         if config.get(interface, {}).get(".type") != "interface":
             raise ValueError("unknown route interface")
+        if "target" not in fields and "netmask" in current and "/" not in chosen.get("target", ""):
+            chosen["target"] = f"{chosen.get('target')}/{current['netmask']}"
         if "/" not in chosen.get("target", ""):
             raise ValueError("route requires CIDR")
         target = ipaddress.ip_network(chosen["target"], strict=False)
@@ -190,6 +237,8 @@ def build_change(resource, section, fields, configs, *, remove=False):
         values.update(interface=interface, target=str(target))
         if "netmask" in current:
             change.delete_options.append("netmask")
+        if chosen.get("gateway"):
+            bind_address(chosen["gateway"], target.version)
         if "gateway" in fields:
             clearable("gateway", bind_address(fields["gateway"], target.version) if fields["gateway"] else "")
         take("metric", lambda value: number(value, 0, 4294967295))

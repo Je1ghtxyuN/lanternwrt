@@ -1,0 +1,6 @@
+config lanternwrt main
+    option write '1'
+
+config history monitor
+    # Enable persistence only on a dedicated, mounted external volume.
+    # option mount '/mnt/data'

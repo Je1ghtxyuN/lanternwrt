@@ -1,14 +1,20 @@
 """OpenWrt data collection and scoped rpcd calls."""
+
 import json
 import os
 import re
 import shlex
 import subprocess
 import time
+from pathlib import Path
 
-from .configuration import Change, RESOURCES, build_change
-from .telemetry import interface_status, network_devices, wireless_status
-
+from .configuration import RESOURCES, Change, build_change
+from .telemetry import (
+    interface_status,
+    neighbor_status,
+    network_devices,
+    wireless_status,
+)
 
 PACKAGES = {
     "network": "name proto device type ports vlan vid interface target ipaddr ip6addr netmask gateway ip6gw dns metric",
@@ -16,7 +22,8 @@ PACKAGES = {
     "dhcp": "interface start limit leasetime ignore dhcpv4 dhcpv6 ra mac ip name server",
     "firewall": "name network input output forward masq src dest proto src_ip dest_ip src_dport dest_port target family enabled",
 }
-READ_SCRIPT = r"""
+READ_SCRIPT = (
+    r"""
 section() {
     printf '\n@@%s\n' "$1"
     shift
@@ -42,7 +49,10 @@ section counters cat /proc/net/dev
 section cpu cat /proc/stat
 section routes4 ip -4 route show
 section routes6 ip -6 route show
-""" + "\n".join(f"section {name} ubus call uci get '{json.dumps({'config': name})}'" for name in PACKAGES) + "\nexit 0"
+"""
+    + "\n".join(f"section {name} ubus call uci get '{json.dumps({'config': name})}'" for name in PACKAGES)
+    + "\nexit 0"
+)
 
 SAFE_UCI_SCRIPT = """
 import { cursor } from 'uci';
@@ -100,19 +110,28 @@ printf('%J\\n', {interface});
 
 def restricted_read_script():
     """Build a self-contained collector for an SSH forced command on OpenWrt."""
-    script = READ_SCRIPT.replace("section wifi_status ubus call network.wireless status",
-                                 shlex.join(["section", "wifi_status", "ucode", "-e", SAFE_WIRELESS_SCRIPT]))
-    script = script.replace("section interfaces ubus call network.interface dump",
-                            shlex.join(["section", "interfaces", "ucode", "-e", SAFE_INTERFACE_SCRIPT]))
+    script = READ_SCRIPT.replace(
+        "section wifi_status ubus call network.wireless status",
+        shlex.join(["section", "wifi_status", "ucode", "-e", SAFE_WIRELESS_SCRIPT]),
+    )
+    script = script.replace(
+        "section interfaces ubus call network.interface dump",
+        shlex.join(["section", "interfaces", "ucode", "-e", SAFE_INTERFACE_SCRIPT]),
+    )
     for name, fields in PACKAGES.items():
         source = f"section {name} ubus call uci get '{json.dumps({'config': name})}'"
-        script = script.replace(source, shlex.join(["section", name, "ucode", "-e", SAFE_UCI_SCRIPT, "--", name, fields]))
-    return """#!/bin/sh
+        script = script.replace(
+            source, shlex.join(["section", name, "ucode", "-e", SAFE_UCI_SCRIPT, "--", name, fields])
+        )
+    return (
+        """#!/bin/sh
 case "${SSH_ORIGINAL_COMMAND:-}" in
     "sh -s") ;;
     *) exit 126 ;;
 esac
-""" + script
+"""
+        + script
+    )
 
 
 class RouterError(RuntimeError):
@@ -136,10 +155,19 @@ def run_ssh(command, *, stdin=None):
         raise RouterError("Invalid SSH target")
     config = os.environ.get("LANTERN_SSH_CONFIG")
     args = ["ssh"] + (["-F", config] if config else [])
-    args += ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
-             "-o", "ConnectTimeout=5", "--", target, command]
+    args += [
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "StrictHostKeyChecking=yes",
+        "-o",
+        "ConnectTimeout=5",
+        "--",
+        target,
+        command,
+    ]
     try:
-        result = subprocess.run(args, input=stdin, text=True, capture_output=True, timeout=14)
+        result = subprocess.run(args, input=stdin, text=True, capture_output=True, check=False, timeout=14)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise RouterTransportError("SSH connection failed") from exc
     if result.returncode == 255:
@@ -157,40 +185,71 @@ def rpc(obj, method, payload):
     return json.loads(run_ssh("sh -s", stdin=command + "\n") or "{}")
 
 
+def router_metrics(disabled):
+    document = json.dumps(disabled)
+    if os.environ.get("LANTERN_RESTRICTED_RPC") == "1":
+        output = run_ssh("lanternwrt-probe", stdin=document)
+    else:
+        script = Path(__file__).with_name("router-probe.uc").read_text()
+        command = "printf %s " + shlex.quote(document) + " | " + shlex.join(["ucode", "-e", script])
+        output = run_ssh("sh -s", stdin=command + "\n")
+    return json.loads(output)
+
+
 def read_router():
-    return snapshot(run_ssh("sh -s", stdin=READ_SCRIPT))
+    return snapshot(run_ssh("sh -s", stdin=restricted_read_script().split("esac\n", 1)[1]))
 
 
 def snapshot(raw):
     segments = re.split(r"(?:^|\n)@@([a-z0-9_]+(?::[A-Za-z0-9_.-]+)?)\n", raw)
     blocks = dict(zip(segments[1::2], segments[2::2]))
+
     def get(name):
         try:
             data = json.loads(blocks.get(name, ""))
         except ValueError:
             return None
         return data if isinstance(data, dict) else None
+
     dump = get("interfaces")
     if dump is None or not isinstance(dump.get("interface"), list):
         raise RouterError("OpenWrt network.interface is unavailable")
     configs = {}
     for name, fields in PACKAGES.items():
         config = get(name)
-        configs[name] = None if config is None else [
-            {"id": section_id, "type": section.get(".type"),
-             **{("deviceType" if field == "type" else field): section[field]
-                for field in fields.split() if field in section}}
-            for section_id, section in config.get("values", {}).items()
-        ]
+        configs[name] = (
+            None
+            if config is None
+            else [
+                {
+                    "id": section_id,
+                    "type": section.get(".type"),
+                    **{
+                        ("deviceType" if field == "type" else field): section[field]
+                        for field in fields.split()
+                        if field in section
+                    },
+                }
+                for section_id, section in config.get("values", {}).items()
+            ]
+        )
     network_config = {item["id"]: item for item in configs["network"] or [] if item["type"] == "interface"}
-    interfaces = [interface_status(interface, network_config.get(interface["interface"], {})) for interface in dump["interface"]]
+    interfaces = [
+        interface_status(interface, network_config.get(interface["interface"], {}))
+        for interface in dump["interface"]
+    ]
     info = get("info") or {}
     board = get("board") or {}
     storage_match = re.search(r"(\d+)%\s+/$", blocks.get("storage", "").strip())
-    cpu = next((line.split()[1:9] for line in blocks.get("cpu", "").splitlines() if line.startswith("cpu ")), [])
+    cpu = next(
+        (line.split()[1:9] for line in blocks.get("cpu", "").splitlines() if line.startswith("cpu ")), []
+    )
     lease_fields = [line.split() for line in blocks.get("leases", "").splitlines()]
-    leases = [{"expires": int(parts[0]), "mac": parts[1], "ip": parts[2], "name": parts[3]}
-              for parts in lease_fields if len(parts) >= 4 and parts[0].isdecimal()]
+    leases = [
+        {"expires": int(parts[0]), "mac": parts[1], "ip": parts[2], "name": parts[3]}
+        for parts in lease_fields
+        if len(parts) >= 4 and parts[0].isdecimal()
+    ]
     wifi, radios, stations = wireless_status(configs["wireless"], get, leases, blocks.get("neighbors", ""))
     counters = {}
     for line in blocks.get("counters", "").splitlines():
@@ -200,13 +259,19 @@ def snapshot(raw):
             counters[label.strip()] = [int(fields[0]), int(fields[8])]
     return {
         "board": {key: board.get(key) for key in ("model", "hostname", "kernel", "release")},
-        "interfaces": interfaces, "wifi": wifi, "radios": radios, "stations": stations, "configs": configs,
-        "uptime": info.get("uptime"), "memory": info.get("memory"),
+        "interfaces": interfaces,
+        "wifi": wifi,
+        "radios": radios,
+        "stations": stations,
+        "configs": configs,
+        "uptime": info.get("uptime"),
+        "memory": info.get("memory"),
         "storage": int(storage_match[1]) if storage_match else None,
         "cpu": [int(value) for value in cpu] if all(value.isdecimal() for value in cpu) else [],
         "counters": counters,
         "ports": network_devices(get("devices"), wifi, counters),
         "leases": leases,
+        "neighbors": neighbor_status(blocks.get("neighbors", "")),
         "routes": {family: blocks.get("routes" + family, "").strip().splitlines() for family in ("4", "6")},
     }
 
@@ -234,7 +299,13 @@ def apply_wifi(section, data):
     current = rpc("uci", "get", {"config": "wireless", "section": section}).get("values", {})
     if current.get(".type") != "wifi-iface" or current.get("mode") != "ap":
         raise ValueError("section is not an AP")
-    if "key" in values and current.get("encryption", "").split("+")[0] not in {"psk", "psk2", "psk-mixed", "sae", "sae-mixed"}:
+    if "key" in values and current.get("encryption", "").split("+")[0] not in {
+        "psk",
+        "psk2",
+        "psk-mixed",
+        "sae",
+        "sae-mixed",
+    }:
         raise ValueError("unsupported security mode")
     return apply_change(Change("wireless", section, "wifi-iface", values))
 
@@ -253,11 +324,19 @@ def apply_change(change):
     config = {**options, "config": change.package}
     section = {**config, "section": change.section}
     try:
-        rpc("session", "grant", {**options, "scope": "uci", "objects": [[change.package, "read"], [change.package, "write"]]})
+        rpc(
+            "session",
+            "grant",
+            {**options, "scope": "uci", "objects": [[change.package, "read"], [change.package, "write"]]},
+        )
         if change.remove:
             rpc("uci", "delete", section)
         elif change.create:
-            rpc("uci", "add", {**config, "name": change.section, "type": change.section_type, "values": change.values})
+            rpc(
+                "uci",
+                "add",
+                {**config, "name": change.section, "type": change.section_type, "values": change.values},
+            )
         else:
             if change.values:
                 rpc("uci", "set", {**section, "values": change.values})

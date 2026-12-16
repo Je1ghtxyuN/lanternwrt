@@ -1,4 +1,6 @@
-# Development plan
+# Original development plan
+
+This document records the initial release. See the [current development guide](development.md) for architecture, tests and package builds.
 
 1. Discover interfaces, devices, wireless modes, leases, routes and router resources over OpenWrt's existing SSH and ubus services. Test sparse firmware responses and secret filtering.
 2. Build the Overview, Network, Devices and Settings screens with local English and Simplified Chinese preferences. Offer a fixture-based demo.

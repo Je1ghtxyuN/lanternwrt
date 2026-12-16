@@ -9,8 +9,14 @@ from lanternwrt.server import State
 
 class RouterTests(unittest.TestCase):
     def test_restricted_collector_refuses_unexpected_command_before_reading(self):
-        result = subprocess.run(["sh"], input=restricted_read_script(), text=True,
-                                capture_output=True, env={**os.environ, "SSH_ORIGINAL_COMMAND": "id"})
+        result = subprocess.run(
+            ["sh"],
+            input=restricted_read_script(),
+            text=True,
+            check=False,
+            capture_output=True,
+            env={**os.environ, "SSH_ORIGINAL_COMMAND": "id"},
+        )
         self.assertEqual(result.returncode, 126)
         self.assertEqual(result.stdout, "")
 
@@ -85,16 +91,40 @@ class RouterTests(unittest.TestCase):
 
     @patch("lanternwrt.router.rpc")
     def test_access_point_edit_stages_only_requested_fields_with_rollback(self, rpc):
-        rpc.side_effect = [{"values": {".type": "wifi-iface", "mode": "ap", "encryption": "psk2"}},
-                           {"ubus_rpc_session": "token"}, {}, {}, {"changes": [["set", "guest", "ssid", "Guest Wi-Fi"]]}, {}]
+        rpc.side_effect = [
+            {"values": {".type": "wifi-iface", "mode": "ap", "encryption": "psk2"}},
+            {"ubus_rpc_session": "token"},
+            {},
+            {},
+            {"changes": [["set", "guest", "ssid", "Guest Wi-Fi"]]},
+            {},
+        ]
         self.assertEqual(apply_wifi("guest", {"ssid": "Guest Wi-Fi"}), "token")
-        self.assertEqual(rpc.call_args_list[-3].args, ("uci", "set", {
-            "ubus_rpc_session": "token", "config": "wireless", "section": "guest",
-            "values": {"ssid": "Guest Wi-Fi"},
-        }))
-        self.assertEqual(rpc.call_args.args, ("uci", "apply", {
-            "ubus_rpc_session": "token", "rollback": True, "timeout": 60,
-        }))
+        self.assertEqual(
+            rpc.call_args_list[-3].args,
+            (
+                "uci",
+                "set",
+                {
+                    "ubus_rpc_session": "token",
+                    "config": "wireless",
+                    "section": "guest",
+                    "values": {"ssid": "Guest Wi-Fi"},
+                },
+            ),
+        )
+        self.assertEqual(
+            rpc.call_args.args,
+            (
+                "uci",
+                "apply",
+                {
+                    "ubus_rpc_session": "token",
+                    "rollback": True,
+                    "timeout": 60,
+                },
+            ),
+        )
 
     @patch("lanternwrt.router.rpc")
     def test_sta_cannot_be_modified_by_ap_editor(self, rpc):

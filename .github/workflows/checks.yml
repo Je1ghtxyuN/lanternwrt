@@ -1,0 +1,47 @@
+name: Checks
+on:
+  push:
+    branches: [main, 'codex/**']
+  pull_request:
+permissions:
+  contents: read
+
+jobs:
+  dashboard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Test Python services
+        run: python3 -m unittest discover -s tests
+      - name: Build dashboard and offline preview
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+          npm run offline
+      - name: Assemble packages
+        run: |
+          python3 scripts/package.py
+          python3 scripts/check_build.py
+          docker compose config -q
+      - name: Test the dashboard in Chromium
+        working-directory: web
+        env:
+          CHROME_CHANNEL: chromium
+        run: |
+          npx playwright install --with-deps chromium
+          (cd .. && exec python3 -m lanternwrt.server --port 18885) &
+          service=$!
+          trap 'kill "$service" 2>/dev/null || true' EXIT
+          curl --retry 8 --retry-delay 1 --retry-connrefused --fail --silent --show-error http://127.0.0.1:18885/api/session
+          npm test -- demo.spec.ts offline.spec.ts --reporter=line

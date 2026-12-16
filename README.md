@@ -1,86 +1,98 @@
-# LanternWrt
+<p align="center"><img src="web/public/lantern.svg" width="76" alt=""></p>
+<h1 align="center">LanternWrt</h1>
 
-A self-hosted WebUI for OpenWrt. View interfaces, traffic and router resources from a browser, with English and Simplified Chinese built in.
+<p align="center">An OpenWrt dashboard for everyday changes and network troubleshooting.</p>
 
-[简体中文](README.zh-CN.md) · [MIT License](LICENSE)
+<p align="center"><a href="README.zh-CN.md">简体中文</a> · <a href="https://github.com/Je1ghtxyuN/lanternwrt/releases/latest">Download</a> · <a href="https://github.com/Je1ghtxyuN/lanternwrt/releases/latest/download/lanternwrt-demo.html">Offline demo</a> · <a href="docs/deployment.md">Deployment</a> · <a href="LICENSE">MIT</a></p>
 
-## Features
+![LanternWrt overview with traffic, link quality, Ethernet ports and system resources](docs/images/overview.png)
 
-- Overview of active interfaces, DHCP leases, uptime, CPU, memory and storage.
-- Per-interface RX/TX, IPv4 and IPv6 addresses, device and bridge member diagrams, Ethernet carrier and negotiated speed, and routes.
-- Wi-Fi radios, channels and frequencies, AP/STA mode, and associated station signal and PHY rates when the firmware exposes iwinfo.
-- DHCP/DNS configuration, firewall rules and a searchable IPv4 DHCP lease list.
-- Optional editing for existing Wi-Fi APs, supported interfaces, DHCP pools and upstream DNS servers, plus IPv4 port forwards and IPv4/IPv6 static routes.
-- Explicit apply and confirm, with an automatic rollback window backed by OpenWrt rpcd.
+LanternWrt maps physical ports to logical interfaces, tracks network quality while your browser is closed and lets you review common configuration changes before applying them. It runs directly on OpenWrt or on a separate host. Keep LuCI available for advanced administration.
 
-LanternWrt runs on a separate host and talks to OpenWrt through SSH and ubus. Interface names and available Wi-Fi capabilities come from the device. Router mode starts read-only.
+**Try it without a router.** Download [lanternwrt-demo.html](https://github.com/Je1ghtxyuN/lanternwrt/releases/latest/download/lanternwrt-demo.html) and open it locally. Switch between a wired router and a wireless relay. The demo uses simulated data and discards changes when you reload.
 
-[GitHub releases](https://github.com/Je1ghtxyuN/lanternwrt/releases)
+## Explore
 
-## Quick start
+| [Interfaces](docs/images/interfaces.png) | [Quality](docs/images/quality.png) |
+| --- | --- |
+| ![Ethernet ports and logical interfaces](docs/images/interfaces.png) | ![Probe timelines and network events](docs/images/quality.png) |
 
-Prerequisites: Python 3.10+ and OpenSSH for live router mode. The demo requires only Python.
+- **Overview** shows RX/TX, packet loss, system load, the default route and negotiated port speeds.
+- **Devices** combines DHCP leases, neighbor entries and associated Wi-Fi stations. Inspect a client's signal and PHY rates, assign a browser-local alias or create an IPv4 reservation.
+- **Quality** aligns checks from different sources on one timeline. Inspect high latency, timeouts, interface changes and recovery alongside traffic, CPU and wireless data.
+- **Traffic** shows transfer totals and peak rates for the selected network device.
+- **Network** groups Wi-Fi by radio and separates Ethernet ports, bridges, logical interfaces and system interfaces. Controls adapt to the reported capabilities.
+- **Settings** includes English, Simplified Chinese, light and dark themes, and a 2–30 second status refresh interval. The interface respects reduced motion.
+
+[Wi-Fi](docs/images/wifi.png) · [Devices](docs/images/devices.png) · [Mobile](docs/images/mobile.png) · [Dark theme](docs/images/dark.png)
+
+## Choose an installation
+
+| | Separate host | On the router |
+| --- | --- | --- |
+| Best fit | Server, NAS, VM or small router flash | A single router with room for the package and dependencies |
+| Runtime | Docker Compose or Python 3.10+ and OpenSSH | uHTTPd, rpcd and ucode |
+| Sign-in | Local dashboard administrator in setup mode | Existing router root account through rpcd |
+| Sampling | Every 5 seconds by default | Every 10 seconds by default |
+| History | SQLite in the data volume, up to 30 days | Last hour in RAM, optional 30-day archive on a mounted volume |
+| Checks | ICMP, DNS, TCP, HTTP(S), optional traceroute | ICMP, DNS, TCP, optional traceroute |
+
+### Docker Compose
 
 ```sh
 git clone https://github.com/Je1ghtxyuN/lanternwrt.git
 cd lanternwrt
-python3 -m lanternwrt.server
+docker compose up -d --build
 ```
 
-Open <http://127.0.0.1:8787/> to try the demo.
+Open [127.0.0.1:8787](http://127.0.0.1:8787/). For a remote host, first run `ssh -N -L 8787:127.0.0.1:8787 dashboard-host` on your computer. The default port is bound to loopback.
 
-## Connect to OpenWrt
+1. Create a dashboard password and enter the router's SSH address and port.
+2. Verify the displayed host fingerprint through a trusted channel. For a scoped key, install the [restricted gateway](docs/deployment.md#restricted-ssh-gateway) before selecting it in the wizard.
+3. Append the displayed authorization line to the router's authorized keys. Preserve existing keys. A plain root key grants full shell access even if dashboard edits are disabled.
+4. Connect in read-only mode or opt into editing. Later, use **Settings → Connection → Change permissions** and confirm with the dashboard password.
 
-Configure an SSH host alias with key authentication and a verified host key, then check that `ssh -o BatchMode=yes openwrt ubus call system board` succeeds.
+The repository includes the built frontend. [Python, SSH profiles, remote access and upgrades](docs/deployment.md) are also supported.
+
+### OpenWrt package
+
+Get the package for your package manager and `SHA256SUMS` from the [same release](https://github.com/Je1ghtxyuN/lanternwrt/releases/latest). Check the file against its digest before copying it to `/tmp` on your router. Use **one** matching command.
 
 ```sh
-LANTERN_SSH_TARGET=openwrt python3 -m lanternwrt.server --router
+# OpenWrt 24.10 with opkg
+opkg install /tmp/lanternwrt_2.0.0-1_all.ipk
+
+# OpenWrt 25.12 with apk
+apk add --allow-untrusted /tmp/lanternwrt-2.0.0-r1.apk
 ```
 
-`LANTERN_SSH_TARGET` accepts an alias or `user@host`. Set `LANTERN_SSH_CONFIG` to use a separate SSH configuration file. The SSH account must be allowed to run the ubus queries used by the app. Missing firmware capabilities can leave individual sections unavailable.
+These standalone packages are unsigned. The APK command permits the local artifact for that invocation. Use only a package you trust or [build your own](docs/development.md). Open `/lantern/` on the router's management origin over HTTPS or a trusted tunnel. Sign in with the router account. LuCI keeps its own URL. See [router prerequisites, storage and removal](docs/deployment.md#on-router-installation).
 
-The server binds to loopback by default. For a separate deployment host, keep the bind local and connect via SSH forwarding:
+## Make a change
 
-```sh
-ssh -N -L 8787:127.0.0.1:8787 dashboard-host
-```
-
-Anyone who can reach the backend can view the network data and use any enabled write operations. Keep the backend private. If you place it behind an authenticating reverse proxy, preserve the public Host header and set `LANTERN_ORIGIN` to the proxy's exact HTTP(S) origin, without a trailing slash.
-
-### Docker
-
-```sh
-docker build -t lanternwrt .
-docker run --rm -p 127.0.0.1:8787:8787 lanternwrt
-```
-
-For router mode, add `--router` after the image name. Set `LANTERN_SSH_TARGET` and `LANTERN_SSH_CONFIG=/ssh/config` with Docker's `-e` flags, and mount a dedicated SSH configuration and verified host keys read-only under `/ssh`. Mount the dedicated private key read-only as well. The image runs as UID 10001. The configuration, key and known-hosts paths must be accessible to that UID, and the SSH config should reference their container paths explicitly.
-
-For a read-only deployment using Dropbear, you can [restrict the monitoring key to the status collector](docs/read-only-ssh.md).
-
-### Optional configuration writes
-
-Set `LANTERN_ENABLE_WRITES=1` to enable changes. The SSH identity must be permitted to create rpcd sessions and stage UCI options. A key restricted to the read-only collector cannot do this.
-
-| Screen | Supported changes |
+| Page | Supported edits |
 | --- | --- |
-| Interfaces | Edit existing static IPv4/IPv6, DHCP, DHCPv6 or PPPoE interfaces |
-| Wi-Fi | Change SSID, passphrase and enabled state of existing APs |
-| DHCP / DNS | Change existing IPv4 lease ranges and lease time, and set plain upstream DNS server addresses |
-| Firewall | Add, edit and delete IPv4 TCP/UDP port forwards |
-| Routes | Add, edit and delete IPv4 and IPv6 static routes |
+| Interfaces | Existing static IPv4/IPv6, DHCP, DHCPv6 and PPPoE interfaces |
+| Wi-Fi | Existing AP SSID, supported personal passphrases and enabled state |
+| DHCP / DNS | IPv4 pools, lease time, upstream DNS addresses and single-MAC IPv4 reservations |
+| Firewall | IPv4 TCP/UDP port forwards. Zones and other rules are viewable |
+| Routes | IPv4 and IPv6 static routes |
 
-Apply a change, then choose **Keep changes** after verifying its effect, or **Revert** to undo it. If management disconnects and you cannot confirm, rpcd rolls back after 60 seconds. Use a wired management path when changing the Wi-Fi network you are connected to.
+Review the diff, apply, check connectivity and choose **Keep changes** or **Revert**. Unconfirmed changes use rpcd's 60-second rollback. Use a wired connection or another management path when changing the Wi-Fi or address you are using. Monitoring preferences and browser-local settings take effect separately.
 
-## Compatibility and development
+## Interpreting the data
 
-Read-only collection has been smoke-tested on a 360 T7 running Kwrt 25.12.0 and an x86/64 VM running OpenWrt 25.12.6. The Kwrt test covered telemetry, read-only enforcement and restarting the separate Linux Docker container. Configuration writes were tested in the x86/64 VM. Firmware variants can expose different ubus objects and DHCP lease formats.
+- A port can carry several interfaces. For example, `wan` and `wan6` may share one Ethernet socket. A Wi-Fi client can provide the default route without a cable in WAN.
+- A gateway check measures that hop. It cannot establish whether a particular app or external service is healthy. Compare several targets and check the source of each measurement. Missing samples remain gaps.
+- Signal, channel utilization, retries, station rates and physical port mappings depend on the firmware and driver. A Wi-Fi PHY rate is a radio link rate. Actual transfers are shown under **Traffic**.
+- Monitoring stores interface counters, timings, event names and station metrics keyed by MAC. It does not record browsing history or packet payloads. Keep the data volume private.
 
-```sh
-python3 -m unittest discover -s tests
-node --check lanternwrt/static/app.js
-```
+See [monitoring and privacy](docs/monitoring.md) for sampling, retention and target restrictions.
 
-## License
+## Compatibility and contributing
 
-[MIT](LICENSE).
+The on-router packages have been exercised in x86/64 OpenWrt 24.10.5 and 25.12.6 guests. The separate-host deployment has also been tested against Kwrt 25.12.0 on a 360 T7. Hardware-specific port mappings and radio counters vary. See the [test matrix and development guide](docs/development.md).
+
+When reporting a problem, include the firmware, deployment mode and steps to reproduce. Redact network identifiers and credentials. For sensitive reports, use the repository's private security reporting option if available.
+
+[MIT License](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.txt)
